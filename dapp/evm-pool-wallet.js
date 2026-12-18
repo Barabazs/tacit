@@ -1777,6 +1777,21 @@ export function makeEvmPoolWallet({ zk, keys, chain, keeper = null, prove, store
       return transact({ ins: [], outs: [{ to: recipient, value: a }, null], extAmount: a, selfCall, onStep, pqPlain: plain });
     },
 
+    // The call of a depositTo for another wallet to send: proved here, with no signer, and nothing is sent. Nothing in it names a sender, and it
+    // lands once at most: it stands until another transaction inserts into the pool, whose root is `root` until then. `leaf` is the note it
+    // creates, the first output of its Transact event. The proof is not checked on chain here. → { to, data, value, leaf, root }
+    async prepareDepositTo({ to, amount, onStep = () => {}, pq = null, plain = false }) {
+      ethOnly('A prepared deposit');
+      const recipient = withPq(recipientOf(keys, to), pq);
+      const a = BigInt(amount);
+      if (a <= 0n) throw new Error('enter an amount');
+      await sync();
+      const sealed = sealOuts([{ to: recipient, value: a }, null], () => undefined, plain);
+      const tx = await proveTx({ tree: state().tree, inputs: [{ dummy: true }, { dummy: true }], sealed, extAmount: a, recipient: ZERO, relayer: ZERO, fee: 0n, onStep });
+      const word = (i) => '0x' + BigInt(tx.publicInputs[i]).toString(16).padStart(64, '0');
+      return { to: chain.pool, data: transactData(tx), value: a, leaf: word(9), root: word(1) };
+    },
+
     // Sweeps a receive box (the private ETH address by default) into a note here, submitted by the signer: no fee,
     // any amount. → tx hash.
     async sweep({ index = RECEIVE_INDEX, classical = false, onStep = () => {} } = {}) {

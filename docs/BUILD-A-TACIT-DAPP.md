@@ -1243,7 +1243,7 @@ rather than the files themselves, and opening, `sync`, `balance` and the address
 proving files; opening never asks the wallet to connect either.
 
 Full surface: `sync()`, `balance()`, `address`, `notes()`, `receive.address` / `receive.waiting()` /
-`receive.sweep()`, `deposit(wei)`, `depositTo(bp1, wei)`, `send(bp1, wei)`, `withdraw(0x…, wei)`, `quote()`,
+`receive.sweep()`, `deposit(wei)`, `depositTo(bp1, wei)`, `prepareDepositTo(bp1, wei, { onStep })`, `send(bp1, wei)`, `withdraw(0x…, wei)`, `quote()`,
 `bridgeOut(toChainId, wei, { l2Rpc })`, `toV1(wei, commit, { via })`, `held()`, `finishHeld(box)`, `backfill()`, `rescan()`,
 `setArtifacts({ wasm, zkey, vk })`, `terminate()`. `deposit`/`depositTo`/`send`/`withdraw`/`toV1`/`receive.sweep` each
 take a trailing `{ via: 'self' | 'relay', onStep(msg) }` (`bridgeOut`'s is `{ l2Rpc, onStep }`); with no `relay` configured,
@@ -1298,6 +1298,23 @@ const w = await makeEvmPoolWallet({ provider, chainId: 1, identityKey, prove });
 - **End the script.** The threads of snarkjs keep it from exiting: call `await globalThis.curve_bn128?.terminate()` after the last proof.
 - **With a `relay`, pass `maxFee`.** Outside a browser the wallet does not check the relayer's address, only that the fee is below a
   fixed limit (0.05 ETH on Ethereum).
+
+**To let someone else pay, use `prepareDepositTo`.** It proves the same deposit as `depositTo` but sends nothing: it answers the call, and any
+wallet can send it. A shop's server can use it to ask a buyer for a private payment. It needs only `rpc`, no signer, and any `identityKey` will do:
+
+```js
+const w = await makeEvmPoolWallet({ rpc, chainId: 1, identityKey, prove, partial: true });
+const { to, data, value, leaf, root } = await w.prepareDepositTo('bp1…', 10n ** 16n);
+// the buyer's wallet sends { to, data, value }; `value` is a BigInt
+```
+
+- **Match the payment by `leaf`.** It is the first of the two output leaves in the pool's `Transact` event. Wait for as many confirmations as
+  the amount deserves, and keep the leaf of every call you hand out: each is a payment of its own.
+- **It goes stale.** Anything else that adds a note to the pool changes its root, and the call then reverts with `StaleRoot`, which costs the
+  sender gas. While the pool's `root()` is still `root` it can land, once at most. Prepare it late, and again when the root has moved
+  and `leaf` is not in the pool.
+- **Check it for free.** An `eth_call` of `{ to, data }` with no value, from any address, always reverts, and the error says how the call stands:
+  `EthValueMismatch()` (`0x42c0a68f`) is valid, `StaleRoot()` (`0x607447de`) is stale, and `BadProof()` (`0x7ca55c77`) is a bad proof.
 
 **Pass a `store` that lasts, and check `held()`.** `bridgeOut`, `toV1` and the lower-level `withdrawAndCall` pay a box that only
 their intent opens. The wallet keeps that intent in `store` before anything is sent and throws an error with `escrow` set if the
