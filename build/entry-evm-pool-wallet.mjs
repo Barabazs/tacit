@@ -11,6 +11,8 @@
 //   await w.receive.sweep()         → sweeps it from the user's wallet, no fee   → tx hash
 //   await w.deposit(wei)            → deposits from the user's wallet            → tx hash
 //   await w.depositTo(bp1, wei)     → deposits to someone else's bp1… address    → tx hash
+//   await w.prepareDepositTo(bp1, wei) → the same deposit for another wallet to send: proved here, nothing sent, no
+//                                     signer needed                              → { to, data, value, leaf, root }
 //   await w.send(bp1, wei)          → private payment                            → tx hash
 //   await w.withdraw(0x…, wei)      → out of the pool to any address             → tx hash
 //   await w.withdrawStealth({ to, amount, pq? }) → stealth exit from an ETH pool (scheme 1, or ERC-8441 scheme 3
@@ -176,6 +178,7 @@ export async function makeEvmPoolWallet({ provider = null, chainId, identityKey,
     },
     deposit: (wei, o) => w.deposit({ amount: wei, ...opts(o) }),
     depositTo: (to, wei, o) => w.depositTo({ to, amount: wei, ...opts(o) }),
+    prepareDepositTo: (to, wei, o = {}) => w.prepareDepositTo({ to, amount: wei, onStep: o.onStep ?? (() => {}) }),
     send: (to, wei, o) => w.send({ to, amount: wei, ...opts(o) }),
     withdraw: (to, wei, o) => w.withdraw({ to, amount: wei, ...opts(o) }),
     withdrawStealth: (a) => w.withdrawStealth(a),

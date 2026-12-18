@@ -5,7 +5,7 @@
 //   node tests/evm-pool-bundle-wrapper.test.mjs
 
 import assert from 'node:assert/strict';
-import { evmPoolKeys, sealNote } from '../dapp/evm-pool-wallet.js';
+import { evmPoolKeys, openNote, sealNote } from '../dapp/evm-pool-wallet.js';
 import { makeEvmPoolZk, poolAsset, publicSignals } from '../dapp/evm-pool-zk.js';
 import { poseidon2, poseidon3, poseidon4, poseidon5, poseidon7 } from 'poseidon-lite';
 import { keccak_256 } from '@noble/hashes/sha3';
@@ -168,6 +168,34 @@ await check('receive.sweep() is proved with `prove` too, and refuses its answer 
     assert.equal(sent.length, honest ? 1 : 0);
     if (honest) for (const x of signals) assert.ok(sent[0].data.includes(hex32(x)));
   }
+});
+
+await check('prepareDepositTo() answers the call of a deposit to someone else, with no signer and nothing sent', async () => {
+  const open = (id, extra) => makeEvmPoolWallet({ chainId: 1, rpc: 'https://rpc.test', identityKey: id.repeat(32), confirmations: 0, ...extra });
+  const payee = (await open('06')).address, steps = [];
+  let signals;
+  const v = await open('05', { prove: async (input) => ({ proof: PROOF, publicSignals: (signals = publicSignals(input)) }) });
+  const c = await v.prepareDepositTo(payee, 10n ** 12n, { onStep: (m) => steps.push(m) });
+  assert.deepEqual(Object.keys(c), ['to', 'data', 'value', 'leaf', 'root']);
+  assert.deepEqual([c.to, c.value, steps], [POOL, 10n ** 12n, ['proving on this device']]);
+  for (const x of ['101', '102', '103', '104', '105', '106', '107', '108', ...signals]) assert.ok(c.data.includes(hex32(x)), `${x} is in the call`);
+  // The public signals are root, oldRoot, newRoot, startIndex, publicAmount, extDataHash, asset, nf[2], outLeaf[2].
+  assert.deepEqual([c.root, c.leaf, BigInt(signals[10])], ['0x' + hex32(signals[1]), '0x' + hex32(signals[9]), 0n]);
+  // The payee opens the note from the call's memo (65 bytes, then the empty second memo's length), and the wallet that prepared it cannot.
+  const P = { 2: poseidon2, 3: poseidon3, 4: poseidon4, 5: poseidon5, 7: poseidon7 }, zk = makeEvmPoolZk({ poseidon: (xs) => P[xs.length](xs) });
+  const memo = Uint8Array.from(Buffer.from(c.data.slice(-256, -126), 'hex')), asset = poolAsset({ chainId: 1n, pool: POOL, token: '0x' + '00'.repeat(20) });
+  const opened = (id) => openNote(zk, evmPoolKeys(zk, Uint8Array.from(Buffer.from(id.repeat(32), 'hex'))), { leaf: BigInt(c.leaf), memo, asset });
+  assert.equal(opened('06')?.v, 10n ** 12n);
+  assert.equal(opened('05'), null);
+  // Each one is a payment of its own, and the same one depositTo() would send.
+  assert.notEqual((await v.prepareDepositTo(payee, 10n ** 12n)).leaf, c.leaf);
+  const { v: direct, sent } = await withProver(async (input) => ({ proof: PROOF, publicSignals: publicSignals(input) }));
+  await assert.rejects(() => direct.depositTo(payee, 10n ** 12n), /not sent/);
+  assert.deepEqual([sent[0].to, BigInt(sent[0].value), sent[0].data.slice(0, 10), sent[0].data.length], [c.to, c.value, c.data.slice(0, 10), c.data.length]);
+  await assert.rejects(() => v.prepareDepositTo('bp1nope', 10n ** 12n), /malformed address/);
+  await assert.rejects(() => v.prepareDepositTo(payee, 0n), /enter an amount/);
+  const bad = await open('05', { prove: async (input) => ({ proof: PROOF, publicSignals: publicSignals(input).with(9, '5') }) });
+  await assert.rejects(() => bad.prepareDepositTo(payee, 10n ** 12n), /the prover answered for another statement/);
 });
 
 await check('an error from `prove` reaches the caller', async () => {
